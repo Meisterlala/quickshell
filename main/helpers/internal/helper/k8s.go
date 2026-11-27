@@ -89,11 +89,15 @@ func alertsPayload(alerts []any, context, namespace string) obj {
 		state = "critical"
 	} else if counts["error"] > 0 {
 		state = "error"
-	} else if counts["warning"]+counts["info"]+counts["unknown"] > 0 {
+	} else if counts["warning"]+counts["unknown"] > 0 {
 		state = "warning"
+	} else if counts["info"] > 0 {
+		state = "info"
 	}
 	text := ""
-	if state != "ok" {
+	if state == "info" {
+		text = ""
+	} else if state != "ok" {
 		text = ""
 		if state == "critical" || state == "error" {
 			text = ""

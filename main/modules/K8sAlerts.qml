@@ -31,9 +31,12 @@ ClippingRectangle {
     property bool popupPinned: false
     property real lastInteractiveRefresh: 0
     readonly property int interactiveRefreshCooldown: 5000
-    readonly property bool hasProblem: moduleState !== "ok" || errorText.length > 0 || !watchdogRunning
+    readonly property bool infoOnly: moduleState === "info" && errorText.length === 0 && watchdogRunning
+    readonly property bool hasAlertsOrProblem: moduleState !== "ok" || errorText.length > 0 || !watchdogRunning
     readonly property bool tooltipVisible: (mouse.containsMouse || popupPinned) && visible
-    readonly property string accent: moduleState === "critical" || moduleState === "error" || errorText.length > 0 ? theme.red : moduleState === "warning" ? theme.yellow : theme.green
+    readonly property bool severe: moduleState === "critical" || moduleState === "error" || errorText.length > 0
+    readonly property string statusIcon: severe ? "" : infoOnly ? "" : ""
+    readonly property string accent: severe ? theme.red : moduleState === "warning" ? theme.yellow : infoOnly ? theme.sky : theme.green
     readonly property string accentSoft: theme.alpha(String(accent), moduleState === "critical" ? 0.42 : 0.32)
 
     function plainTooltip(value) {
@@ -106,7 +109,7 @@ ClippingRectangle {
     border.color: theme.alpha(theme.text, 0.1)
     border.width: 1
     contentUnderBorder: true
-    visible: moduleVisible && (hasProblem || popupPinned)
+    visible: moduleVisible && (hasAlertsOrProblem || popupPinned)
 
     Theme {
         id: theme
@@ -132,11 +135,12 @@ ClippingRectangle {
             color: root.accent
             font.family: theme.fontFamily
             font.pixelSize: theme.barFontPixelSize
-            text: root.moduleState === "critical" || root.moduleState === "error" || root.errorText.length > 0 ? "" : ""
+            text: root.statusIcon
         }
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
+            visible: !root.infoOnly
             color: theme.text
             font.family: theme.fontFamily
             font.pixelSize: theme.barFontPixelSize
@@ -174,7 +178,7 @@ ClippingRectangle {
                         color: root.accent
                         font.family: theme.fontFamily
                         font.pixelSize: theme.barFontPixelSize + 4
-                        text: root.moduleState === "critical" || root.moduleState === "error" || root.errorText.length > 0 ? "" : ""
+                        text: root.statusIcon
                     }
 
                     Column {
