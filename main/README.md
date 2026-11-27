@@ -38,6 +38,15 @@ Install Go 1.23+; `helpers/qs-helper` builds and caches the binary automatically
 Copy `helpers/.env.example` to `helpers/.env` for shared configuration.
 QML modules use `HelperProcess` with a command name and `run(args)`.
 
+## Fishing windows
+
+The second monitor shows the next GatherBuddy fish immediately after the sleep
+inhibitor. Hover for a compact list of countdowns. The pill hides when no fish
+have a predictable window.
+
+Install `external-gatherbuddy` on Quickshell's PATH. It uses the CLI's default
+saved list. Hover over the warning pill for error details.
+
 ## Clock calendar
 
 Hover the clock to open the calendar; moving into the popup keeps it open.

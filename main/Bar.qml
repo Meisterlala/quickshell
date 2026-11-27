@@ -141,6 +141,11 @@ Scope {
                     ipc: root.ipc
                 }
 
+                FishWindows {
+                    barWindow: bar
+                    moduleVisible: root.isSecondary(bar.screen)
+                }
+
                 LlamaModels {
                     ipc: root.ipc
                     barWindow: bar
