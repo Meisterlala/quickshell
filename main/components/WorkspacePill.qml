@@ -70,8 +70,21 @@ Rectangle {
         const entries = root.desktopEntries;
         const key = app.toLowerCase().replace(/\.desktop$/, "");
         const entry = DesktopEntries.heuristicLookup(app) || entries.find(candidate => candidate.startupClass.toLowerCase() === key) || entries.find(candidate => candidate.name.toLowerCase() === key) || entries.find(candidate => candidate.id.toLowerCase().endsWith("." + key));
-        const icon = entry && entry.icon ? Quickshell.iconPath(entry.icon, true) : "";
-        return icon || Quickshell.iconPath(app, true);
+        const icon = (entry && entry.icon ? Quickshell.iconPath(entry.icon, true) : "") || Quickshell.iconPath(app, true);
+        if (icon)
+            return icon;
+
+        // Match e.g. jellyfin-desktop to org.jellyfin.JellyfinDesktop without
+        // guessing between multiple launchers with the same normalized ID.
+        const normalized = key.replace(/[\s_-]/g, "");
+        if (!normalized)
+            return "";
+
+        const matches = entries.filter(candidate => {
+            const id = candidate.id.toLowerCase().replace(/\.desktop$/, "");
+            return id.slice(id.lastIndexOf(".") + 1).replace(/[\s_-]/g, "") === normalized;
+        });
+        return matches.length === 1 && matches[0].icon ? Quickshell.iconPath(matches[0].icon, true) : "";
     }
 
     width: Math.max(minimumWidth, icons.implicitWidth + horizontalPadding)
