@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import "./components"
 import "./popups"
+import "./services"
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -13,6 +14,11 @@ Scope {
     readonly property string fallbackScreen: Quickshell.screens.length ? Quickshell.screens[0].name : ""
     readonly property string focusedScreen: Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : fallbackScreen
     readonly property string centerScreen: Quickshell.screens.some(screen => screen.name === service.centerScreen) ? service.centerScreen : fallbackScreen
+    NightLight {
+        id: nightLightService
+        shown: root.service.centerOpen && root.centerScreen !== ""
+    }
+
     Binding {
         target: root.service
         property: "focusedScreen"
@@ -116,7 +122,7 @@ Scope {
                 visible: root.service.centerOpen && output.screenName === root.centerScreen
                 color: "transparent"
                 implicitWidth: Math.min(540, output.modelData.width - 32)
-                implicitHeight: Math.max(1, Math.min(centerContent ? centerContent.implicitHeight : 1, output.modelData.height - 70))
+                implicitHeight: Math.max(1, Math.min(centerContent ? centerContent.frameHeight : 1, output.modelData.height - 70))
                 anchors {
                     top: true
                     right: true
@@ -132,6 +138,9 @@ Scope {
                 // Opening the center must not take focus from the current app.
                 // OnDemand still permits explicitly clicking an inline reply.
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+                mask: Region {
+                    item: centerLoader
+                }
 
                 Item {
                     anchors.fill: parent
@@ -140,10 +149,12 @@ Scope {
                     Keys.onEscapePressed: root.service.centerOpen = false
                     Loader {
                         id: centerLoader
-                        anchors.fill: parent
+                        width: parent.width
                         active: centerWindow.visible
                         sourceComponent: NotificationCenter {
+                            height: Math.min(centerWindow.height, implicitHeight)
                             service: root.service
+                            nightLight: nightLightService
                         }
                     }
                 }

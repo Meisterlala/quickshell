@@ -13,7 +13,7 @@ import (
 // Run loads shared configuration and dispatches one helper command.
 func Run(args []string, configDir string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: qs-helper <astronomy|updates|codex-usage|fritz-traffic|habits|k8s-alerts|llama-models|notification-controls|systemd-failed-units|calendar|idle-inhibitors> [args]")
+		fmt.Fprintln(os.Stderr, "Usage: qs-helper <astronomy|updates|codex-usage|fritz-traffic|habits|k8s-alerts|llama-models|notification-controls|hyprsunset|systemd-failed-units|calendar|idle-inhibitors> [args]")
 		return 2
 	}
 	// Exported environment variables take precedence over the shared dotenv file.
@@ -40,6 +40,8 @@ func Run(args []string, configDir string) int {
 		payload = llamaModels()
 	case "notification-controls":
 		payload, exitCode = notificationControls(args[1:])
+	case "hyprsunset":
+		payload, exitCode = hyprsunset(args[1:])
 	case "systemd-failed-units":
 		return systemdFailedUnits(args[1:])
 	case "calendar":

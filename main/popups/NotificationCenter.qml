@@ -10,12 +10,19 @@ import Quickshell.Services.Mpris
 PopupSurface {
     id: root
     required property var service
+    required property NightLight nightLight
     property var controls: ({
             inhibited: false,
             monitor: "unknown"
         })
     property string controlError: ""
-    implicitHeight: topContent.implicitHeight + 32 + (service.history.length ? 12 + list.contentHeight : 0)
+    readonly property real historyHeight: service.history.length ? 12 + list.contentHeight : 0
+    // Reserve room in the Wayland surface, then animate only the card inside
+    // it. Resizing the layer on each frame makes Hyprland stretch old buffers.
+    readonly property real frameHeight: 32 + quickControls.implicitHeight + historyHeight
+        + (nightLightLoader.item ? topContent.spacing + nightLightLoader.item.expandedHeight : 0)
+        + [errorLabel, playerList, mediaDivider, emptyLabel].reduce((sum, item) => item.visible && item.height > 0 ? sum + topContent.spacing + item.height : sum, 0)
+    implicitHeight: topContent.implicitHeight + 32 + historyHeight
     color: theme.alpha(theme.mantle, 0.98)
     radius: 16
 
@@ -113,6 +120,7 @@ PopupSurface {
         width: parent.width - 32
         spacing: 12
         Flow {
+            id: quickControls
             width: parent.width
             spacing: 6
             NotificationButton {
@@ -148,7 +156,17 @@ PopupSurface {
                 onClicked: root.service.clear()
             }
         }
+        Loader {
+            id: nightLightLoader
+            width: parent.width
+            active: root.nightLight.available
+            visible: active
+            sourceComponent: NightLightCard {
+                service: root.nightLight
+            }
+        }
         Text {
+            id: errorLabel
             width: parent.width
             visible: text.length > 0
             text: (HelperBuild.ready ? root.controlError : "") || root.service.persistenceError
@@ -159,6 +177,7 @@ PopupSurface {
         }
         // Native MPRIS subscriptions replace SwayNC's media widget. No polling.
         Column {
+            id: playerList
             width: parent.width
             spacing: 6
             Repeater {
@@ -217,12 +236,14 @@ PopupSurface {
             }
         }
         Rectangle {
+            id: mediaDivider
             visible: playerCards.count > 0 && root.service.history.length > 0
             width: parent.width
             height: 1
             color: theme.surface1
         }
         Text {
+            id: emptyLabel
             visible: root.service.history.length === 0 && playerCards.count === 0
             text: "No notifications"
             color: theme.subtext0
