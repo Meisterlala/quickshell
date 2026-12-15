@@ -13,7 +13,7 @@ import (
 // Run loads shared configuration and dispatches one helper command.
 func Run(args []string, configDir string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: qs-helper <astronomy|updates|codex-usage|fritz-traffic|habits|k8s-alerts|llama-models|notification-controls|hyprsunset|systemd-failed-units|calendar|idle-inhibitors> [args]")
+		fmt.Fprintln(os.Stderr, "Usage: qs-helper <astronomy|updates|codex-usage|fritz-traffic|habits|k8s-alerts|llama-models|notification-controls|hyprsunset|systemd-failed-units|calendar|idle-inhibitors|steam-controller> [args]")
 		return 2
 	}
 	// Exported environment variables take precedence over the shared dotenv file.
@@ -48,6 +48,14 @@ func Run(args []string, configDir string) int {
 		payload = calendar(args[1:])
 	case "idle-inhibitors":
 		payload = idleInhibitors()
+	case "steam-controller":
+		power := steamControllerBattery()
+		payload = obj{"percentage": power.percentage, "charging": power.charging}
+		if power.percentage >= 0 {
+			if name := steamControllerName(); name != "" {
+				payload["name"] = name
+			}
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "Unknown helper:", args[0])
 		return 2

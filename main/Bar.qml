@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 
+import "./components"
 import "./modules"
 import "./services"
 import QtQuick
@@ -12,6 +13,7 @@ Scope {
     required property var ipc
     required property var notifications
     property bool alternativeMode: false
+    property var controllerStatus: ({ percentage: -1, charging: false, name: "" })
 
     function isPrimary(screen) {
         return screen && screen.name === "DP-3";
@@ -30,6 +32,35 @@ Scope {
         function onPopupRequested(name) {
             if (name === "habits")
                 root.alternativeMode = false;
+        }
+    }
+
+    Timer {
+        interval: 10000
+        repeat: true
+        triggeredOnStart: true
+        running: HelperBuild.ready && Quickshell.screens.some(screen => root.isPrimary(screen))
+        onTriggered: controllerBattery.run()
+    }
+
+    HelperProcess {
+        id: controllerBattery
+
+        helper: "steam-controller"
+        onExited: code => {
+            let next = { percentage: -1, charging: false, name: "" };
+            if (code === 0) {
+                try {
+                    const status = JSON.parse(controllerBattery.outputText);
+                    if (Number.isInteger(status.percentage) && status.percentage >= 0 && status.percentage <= 100) {
+                        next.percentage = status.percentage;
+                        next.charging = status.charging === true;
+                        if (typeof status.name === "string")
+                            next.name = status.name;
+                    }
+                } catch (error) {}
+            }
+            root.controllerStatus = next;
         }
     }
 
@@ -87,6 +118,13 @@ Scope {
                     barWindow: bar
                     service: root.notifications
                     moduleVisible: root.isPrimary(bar.screen)
+                }
+
+                SteamControllerBattery {
+                    barWindow: bar
+                    percentage: root.isPrimary(bar.screen) ? root.controllerStatus.percentage : -1
+                    charging: root.controllerStatus.charging
+                    controllerName: root.controllerStatus.name || "Steam Controller"
                 }
 
                 Tray {
