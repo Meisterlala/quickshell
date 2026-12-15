@@ -31,6 +31,12 @@ Scope {
             id: output
             required property var modelData
             readonly property string screenName: modelData.name
+            readonly property bool fullscreen: HyprlandFullscreen.activeOn(screenName)
+            readonly property int edgeMargin: 16
+            readonly property int topMargin: fullscreen ? edgeMargin : 54
+            readonly property int availableWidth: modelData.width - 2 * edgeMargin
+            readonly property int availableHeight: modelData.height - topMargin - edgeMargin
+            readonly property int notificationLayer: fullscreen || root.service.alwaysOnTop ? WlrLayer.Overlay : WlrLayer.Top
             readonly property var popups: root.service.popups.filter(entry => entry.screen === screenName || (!Quickshell.screens.some(screen => screen.name === entry.screen) && screenName === root.fallbackScreen))
 
             // Keep each card alive when another notification arrives or changes.
@@ -75,20 +81,19 @@ Scope {
                 color: "transparent"
                 // no_screen_share applies to the whole surface, not its input
                 // mask. Never make a protected notification surface full-screen.
-                implicitWidth: Math.min(420, output.modelData.width - 32)
+                implicitWidth: Math.min(420, output.availableWidth)
                 implicitHeight: Math.max(1, toastColumn.implicitHeight)
                 anchors {
                     top: true
                     right: true
                 }
                 margins {
-                    top: 54
-                    right: 16
+                    top: output.topMargin
+                    right: output.edgeMargin
                 }
                 exclusionMode: ExclusionMode.Ignore
                 WlrLayershell.namespace: "quickshell-notifications"
-                // Only cover fullscreen apps when explicitly enabled.
-                WlrLayershell.layer: root.service.alwaysOnTop ? WlrLayer.Overlay : WlrLayer.Top
+                WlrLayershell.layer: output.notificationLayer
                 // Toasts must never interrupt typing, even on hover/click.
                 // Keyboard interaction belongs in the explicitly opened center.
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -121,20 +126,19 @@ Scope {
                 screen: output.modelData
                 visible: root.service.centerOpen && output.screenName === root.centerScreen
                 color: "transparent"
-                implicitWidth: Math.min(540, output.modelData.width - 32)
-                implicitHeight: Math.max(1, Math.min(centerContent ? centerContent.frameHeight : 1, output.modelData.height - 70))
+                implicitWidth: Math.min(540, output.availableWidth)
+                implicitHeight: Math.max(1, Math.min(centerContent ? centerContent.frameHeight : 1, output.availableHeight))
                 anchors {
                     top: true
                     right: true
                 }
                 margins {
-                    top: 54
-                    right: 16
+                    top: output.topMargin
+                    right: output.edgeMargin
                 }
                 exclusionMode: ExclusionMode.Ignore
                 WlrLayershell.namespace: "quickshell-notification-center"
-                // Apply the same preference to the notification center.
-                WlrLayershell.layer: root.service.alwaysOnTop ? WlrLayer.Overlay : WlrLayer.Top
+                WlrLayershell.layer: output.notificationLayer
                 // Opening the center must not take focus from the current app.
                 // OnDemand still permits explicitly clicking an inline reply.
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand

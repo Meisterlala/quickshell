@@ -1,4 +1,5 @@
 singleton HelperBuild 1.0 HelperBuild.qml
+singleton HyprlandFullscreen 1.0 HyprlandFullscreen.qml
 NightLight NightLight.qml
 Notifications Notifications.qml
 ShellIpc ShellIpc.qml
