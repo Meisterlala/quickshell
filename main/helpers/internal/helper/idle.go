@@ -20,6 +20,10 @@ var idleEvent = regexp.MustCompile(`ScreenSaver inhibit: (true|false) dbus messa
 var idleCount = regexp.MustCompile(`Inhibit locks: (-?\d+)`)
 
 func idleApp(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
 	name = filepath.Base(name)
 	names := map[string]string{
 		"discord": "Discord", "zen": "Zen Browser", "firefox": "Firefox",
@@ -72,7 +76,15 @@ func groupIdleLocks(locks []idleLock) []idleEntry {
 	reasons := [][]string{}
 	for _, lock := range locks {
 		title := idleApp(lock.app)
-		reason := lock.reason
+		reason := strings.TrimSpace(lock.reason)
+		if title == "" || title == "." {
+			// Discord can send a reason without a D-Bus application name.
+			if strings.EqualFold(reason, "Discord voice call") {
+				title, reason = "Discord voice call", ""
+			} else {
+				title = "Unknown application"
+			}
+		}
 		if title == "GameMode" && (strings.EqualFold(reason, "GameMode Activated") || strings.EqualFold(reason, "GameMode active")) {
 			reason = "GameMode active"
 		}
