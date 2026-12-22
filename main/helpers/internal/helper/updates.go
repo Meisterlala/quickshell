@@ -1,6 +1,8 @@
 package helper
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -22,6 +24,7 @@ func parseUpgrades(raw string) []obj {
 	}
 	return result
 }
+
 // Preview the same transaction as pacman-offline without downloading or installing.
 func offlineUpdatePackages() map[string]string {
 	config, err := os.ReadFile("/etc/pacman.conf")
@@ -62,34 +65,80 @@ func offlineUpdatePackages() map[string]string {
 	return packages
 }
 
-func updates() obj {
-	timeout := time.Duration(envFloat("QUICKSHELL_UPDATES_TIMEOUT", 120) * float64(time.Second))
-	maxItems := int(envFloat("QUICKSHELL_UPDATES_MAX_ITEMS", 160))
-	run := func(args ...string) (int, string, string) { return command(timeout, []string{"LC_ALL=C"}, args...) }
-	var rc int
-	var ro, re string
-	if existsCommand("checkupdates") {
-		rc, ro, re = run("checkupdates")
+type updateSnapshot struct {
+	Items     []obj     `json:"items"`
+	CheckedAt time.Time `json:"checkedAt"`
+	Attempted time.Time `json:"attempted"`
+	Error     string    `json:"error,omitempty"`
+}
+
+type updateSource struct {
+	id, label string
+	interval  time.Duration
+	check     func() ([]obj, error)
+}
+
+func (source updateSource) snapshot(mode string, now func() time.Time) updateSnapshot {
+	path := cachePath("updates-v2-" + source.id + ".json")
+	var snapshot updateSnapshot
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &snapshot); err != nil {
+			snapshot = updateSnapshot{}
+		}
+	}
+	recent := func(at time.Time, interval time.Duration) bool {
+		age := now().Sub(at)
+		return !at.IsZero() && age >= 0 && age < interval
+	}
+	fresh := snapshot.Error == "" && recent(snapshot.CheckedAt, source.interval)
+	backingOff := snapshot.Error != "" && recent(snapshot.Attempted, 15*time.Minute)
+	if mode == "--cached" || (mode != "--force" && (fresh || backingOff)) {
+		return snapshot
+	}
+	items, err := source.check()
+	snapshot.Attempted = now()
+	if err != nil {
+		snapshot.Error = err.Error()
 	} else {
-		rc, ro, re = run("paru", "-Qu", "--repo", "--color", "never")
+		snapshot.CheckedAt = snapshot.Attempted
+		snapshot.Items = items
+		snapshot.Error = ""
 	}
-	ac, ao, ae := run("paru", "-Qua", "--devel", "--color", "never")
-	repoOK := rc == 0 || (rc == 2 && strings.TrimSpace(ro) == "" && strings.TrimSpace(re) == "")
-	aurOK := ac == 0
-	repos, aur := []obj{}, []obj{}
-	if repoOK {
-		repos = parseUpgrades(ro)
+	saveJSON(path, snapshot, 0600)
+	return snapshot
+}
+
+func updateOutput(code int, stderr string) error {
+	if code == 0 {
+		return nil
 	}
-	if aurOK {
-		aur = parseUpgrades(ao)
+	message := strings.TrimSpace(stderr)
+	if message == "" {
+		message = fmt.Sprintf("exit %d", code)
 	}
+	return errors.New(message)
+}
+
+func repositoryUpdates(timeout time.Duration) ([]obj, error) {
+	args := []string{"checkupdates"}
+	if !existsCommand("checkupdates") {
+		args = []string{"paru", "-Qu", "--repo", "--color", "never"}
+	}
+	code, out, stderr := command(timeout, []string{"LC_ALL=C"}, args...)
+	if code == 2 && strings.TrimSpace(out) == "" && strings.TrimSpace(stderr) == "" {
+		return []obj{}, nil
+	}
+	if err := updateOutput(code, stderr); err != nil {
+		return nil, err
+	}
+	repos := parseUpgrades(out)
 	mapping := map[string]string{}
 	if len(repos) > 0 {
 		args := []string{"pacman", "-Si"}
 		for _, it := range repos {
 			args = append(args, text(it, "name"))
 		}
-		c, out, _ := command(90*time.Second, []string{"LC_ALL=C"}, args...)
+		c, out, _ := command(min(timeout, 10*time.Second), []string{"LC_ALL=C"}, args...)
 		if c == 0 {
 			name, repo := "", "repo"
 			for _, line := range append(strings.Split(out, "\n"), "") {
@@ -113,24 +162,104 @@ func updates() obj {
 			}
 		}
 	}
-	items := []obj{}
 	for _, it := range repos {
 		source := mapping[text(it, "name")]
 		if source == "" {
 			source = "repo"
 		}
 		it["source"] = strings.ToLower(source)
-		items = append(items, it)
 	}
+	return repos, nil
+}
+
+func aurUpdates(timeout time.Duration) ([]obj, error) {
+	code, out, stderr := command(timeout, []string{"LC_ALL=C"}, "paru", "-Qua", "--devel", "--color", "never")
+	if err := updateOutput(code, stderr); err != nil {
+		return nil, err
+	}
+	aur := parseUpgrades(out)
 	for _, it := range aur {
 		source := "aur"
 		if it["new"] == "latest-commit" {
 			source = "devel"
 		}
 		it["source"] = source
-		items = append(items, it)
 	}
-	order := map[string]int{"core": 0, "extra": 1, "multilib": 2, "aur": 3, "devel": 4, "repo": 5}
+	return aur, nil
+}
+
+func flatpakUpdates(timeout time.Duration, scope string) ([]obj, error) {
+	// Ref and commit only: asking for versions makes Flatpak load AppStream
+	// metadata and can show a version unrelated to the update commit.
+	code, out, stderr := command(timeout, []string{"LC_ALL=C"}, "flatpak", "remote-ls", "--"+scope, "--updates", "--columns=ref,commit")
+	if err := updateOutput(code, stderr); err != nil {
+		return nil, err
+	}
+	return parseFlatpakUpdates(out, scope)
+}
+
+func parseFlatpakUpdates(out, scope string) ([]obj, error) {
+	items := []obj{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		ref := strings.Split(fields[0], "/")
+		if len(fields) != 2 || len(ref) != 4 || (ref[0] != "app" && ref[0] != "runtime") || ref[1] == "" || ref[2] == "" || ref[3] == "" {
+			return nil, fmt.Errorf("unexpected Flatpak update output: %q", line)
+		}
+		if seen[fields[0]] {
+			continue
+		}
+		seen[fields[0]] = true
+		source := "flatpak"
+		if ref[0] == "runtime" {
+			source = "flatpak-runtime"
+		}
+		items = append(items, obj{"name": ref[1], "source": source, "new": fields[1], "scope": scope, "branch": ref[3], "arch": ref[2]})
+	}
+	return items, nil
+}
+
+func updates(mode string) obj {
+	timeout := time.Duration(envFloat("QUICKSHELL_UPDATES_TIMEOUT", 120) * float64(time.Second))
+	maxItems := int(envFloat("QUICKSHELL_UPDATES_MAX_ITEMS", 160))
+	sources := []updateSource{
+		{"repo", "Arch repository", time.Hour, func() ([]obj, error) { return repositoryUpdates(timeout) }},
+		{"aur", "AUR", 2 * time.Hour, func() ([]obj, error) { return aurUpdates(timeout) }},
+	}
+	if existsCommand("flatpak") {
+		for _, scope := range []string{"user", "system"} {
+			sources = append(sources, updateSource{"flatpak-" + scope, "Flatpak (" + scope + ")", time.Hour, func() ([]obj, error) {
+				return flatpakUpdates(min(timeout, 30*time.Second), scope)
+			}})
+		}
+	}
+	results := make([]chan updateSnapshot, len(sources))
+	for i, source := range sources {
+		results[i] = make(chan updateSnapshot, 1)
+		go func(result chan<- updateSnapshot, source updateSource) {
+			result <- source.snapshot(mode, time.Now)
+		}(results[i], source)
+	}
+	items := []obj{}
+	errors := []string{}
+	checked := 0
+	stale := false
+	for i, result := range results {
+		snapshot := <-result
+		if !snapshot.CheckedAt.IsZero() {
+			checked++
+			stale = stale || snapshot.Error != "" || time.Since(snapshot.CheckedAt) >= sources[i].interval
+		}
+		items = append(items, snapshot.Items...)
+		if snapshot.Error != "" {
+			errors = append(errors, sources[i].label+": "+snapshot.Error)
+		}
+	}
+	order := map[string]int{"core": 0, "extra": 1, "multilib": 2, "repo": 3, "aur": 4, "devel": 5, "flatpak": 6, "flatpak-runtime": 7}
 	rank := func(s string) int {
 		n, ok := order[s]
 		if !ok {
@@ -168,44 +297,21 @@ func updates() obj {
 		stop = count + stop
 	}
 	stop = max(0, min(count, stop))
-	payload := obj{"count": count, "state": state, "counts": counts, "items": items[:stop], "truncated": max(0, count-maxItems), "stale": false, "status": "ok"}
-	path := cachePath("arch-updates.json")
-	if !repoOK || !aurOK {
-		errors := []string{}
-		if !repoOK {
-			errors = append(errors, "Repository check failed: "+str(fallback(strings.TrimSpace(re), fmt.Sprintf("exit %d", rc))))
+	payload := obj{"count": count, "state": state, "counts": counts, "items": items[:stop], "truncated": count - stop, "stale": stale, "status": "ok"}
+	if len(errors) > 0 {
+		payload["error"] = strings.Join(errors, "\n")
+		payload["status"] = "partial"
+		if checked == 0 {
+			payload["state"] = "error"
+			payload["status"] = "error"
 		}
-		if !aurOK {
-			errors = append(errors, "AUR check failed: "+str(fallback(strings.TrimSpace(ae), fmt.Sprintf("exit %d", ac))))
-		}
-		message := strings.Join(errors, "\n")
-		cached, _ := readJSON(path)
-		if m, ok := cached.(map[string]any); ok {
-			payload = m
-			payload["stale"] = true
-		}
-		payload["state"] = "error"
-		payload["error"] = message
-		status := "error"
-		if repoOK || aurOK {
-			status = "partial"
-		}
-		for _, needle := range []string{"could not lock database", "failed to init transaction", "unable to lock database", "database is locked", "failed to synchronize", "timed out", "timeout"} {
-			if strings.Contains(strings.ToLower(message), needle) {
-				status = "updating"
-				break
-			}
-		}
-		payload["status"] = status
-	} else {
-		saveJSON(path, payload, 0600)
 	}
 	// Read after cache handling so queued state never comes from a stale check.
 	target, _ := os.Readlink("/system-update")
 	payload["offlineQueued"] = target == "/var/cache/pacman/pkg"
 	payload["offlineCount"] = -1
 	payload["offlinePackages"] = map[string]string{}
-	if payload["offlineQueued"] == true {
+	if mode != "--cached" && payload["offlineQueued"] == true {
 		if packages := offlineUpdatePackages(); packages != nil {
 			payload["offlineCount"] = len(packages)
 			payload["offlinePackages"] = packages

@@ -27,7 +27,11 @@ func Run(args []string, configDir string) int {
 	case "astronomy":
 		payload = astronomy(time.Now())
 	case "updates":
-		payload = updates()
+		mode := ""
+		if len(args) > 1 {
+			mode = args[1]
+		}
+		payload = updates(mode)
 	case "codex-usage":
 		payload = codexUsage()
 	case "fritz-traffic":

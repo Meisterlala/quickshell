@@ -16,7 +16,10 @@ ClippingRectangle {
     property bool moduleVisible: true
     property int interval: 900000
     property string moduleName: "updates"
-    property string updateCommand: "ghostty -e bash -lc 'paru -Syu; echo; read -rp \"Press Enter to close...\"'"
+    property string updateCommand: "ghostty -e bash -lc 'topgrade; echo; read -rp \"Press Enter to close...\"'"
+    property bool readingCache: false
+    property bool forceAfterCache: false
+    readonly property int updateRowHeight: 16
     property int count: 0
     property bool offlineQueued: false
     property int offlineCount: -1
@@ -44,7 +47,17 @@ ClippingRectangle {
             return theme.yellow;
         if (source === "devel")
             return "#fab387";
+        if (source === "flatpak" || source === "flatpak-runtime")
+            return theme.sky;
         return theme.subtext0;
+    }
+
+    function sourceLabel(source) {
+        if (source === "flatpak")
+            return "Flatpak apps";
+        if (source === "flatpak-runtime")
+            return "Flatpak runtimes";
+        return source;
     }
 
     function sourceCount(source) {
@@ -52,7 +65,7 @@ ClippingRectangle {
     }
 
     function visibleSources() {
-        const order = ["core", "extra", "multilib", "aur", "devel"];
+        const order = ["core", "extra", "multilib", "aur", "devel", "flatpak", "flatpak-runtime"];
         const result = [];
         for (const source of order) {
             if (sourceCount(source) > 0)
@@ -65,11 +78,22 @@ ClippingRectangle {
         return result;
     }
 
-    function refresh() {
+    function loadUpdates() {
         if (!moduleVisible || refreshRunner.running)
             return;
+        readingCache = true;
+        refreshRunner.run(["--cached"]);
+    }
 
-        refreshRunner.run();
+    function refresh(force) {
+        if (!moduleVisible)
+            return;
+        if (readingCache) {
+            forceAfterCache = forceAfterCache || Boolean(force);
+            return;
+        }
+        if (!refreshRunner.running)
+            refreshRunner.run(force ? ["--force"] : []);
     }
 
     function runUpdate() {
@@ -107,8 +131,12 @@ ClippingRectangle {
         if (!tooltipVisible)
             return;
 
-        const maxY = Math.max(0, listFlickable.contentHeight - listFlickable.height);
-        listFlickable.contentY = Math.max(0, Math.min(maxY, listFlickable.contentY - delta));
+        const list = listLoader.item;
+        if (!list)
+            return;
+        const minY = list.originY;
+        const maxY = minY + Math.max(0, list.contentHeight - list.height);
+        list.contentY = Math.max(minY, Math.min(maxY, list.contentY - delta));
     }
 
     implicitWidth: compactContent.implicitWidth + 20
@@ -136,7 +164,7 @@ ClippingRectangle {
             font.family: theme.fontFamily
             font.pixelSize: theme.barFontPixelSize
             visible: root.hasError || !root.offlineQueued
-            text: root.hasError ? "err" : String(root.count)
+            text: root.hasError && !root.hasUpdates ? "err" : String(root.count)
             textFormat: Text.PlainText
         }
 
@@ -159,7 +187,7 @@ ClippingRectangle {
         anchorItem: root
         shown: root.tooltipVisible
         implicitWidth: 720
-        implicitHeight: Math.min(maxTooltipHeight, headerColumn.implicitHeight + (listFlickable.visible ? listFlickable.height + 10 : 0) + 28)
+        implicitHeight: Math.min(maxTooltipHeight, headerColumn.implicitHeight + (listLoader.height > 0 ? listLoader.height + 10 : 0) + 28)
 
         PopupSurface {
             anchors.fill: parent
@@ -200,7 +228,7 @@ ClippingRectangle {
                                 font.family: theme.fontFamily
                                 font.pixelSize: theme.tooltipFontPixelSize + 1
                                 font.bold: true
-                                text: root.hasError ? "Update check failed" : `${root.count} package update${root.count === 1 ? "" : "s"}`
+                                text: root.hasError && !root.hasUpdates ? "Update check incomplete" : `${root.count} package update${root.count === 1 ? "" : "s"}`
                             }
 
                             Text {
@@ -208,7 +236,7 @@ ClippingRectangle {
                                 color: theme.subtext0
                                 font.family: theme.fontFamily
                                 font.pixelSize: theme.tooltipFontPixelSize
-                                text: root.offlineQueued ? (root.offlineCount >= 0 ? `Offline update scheduled — ${root.offlineCount} package${root.offlineCount === 1 ? "" : "s"} to install on the next reboot` : "Offline update scheduled — will install on the next reboot") : root.stale ? "Last successful check · current check unavailable" : root.hasError ? "Some update sources could not be checked" : "Left-click to run paru -Syu"
+                                text: root.offlineQueued ? (root.offlineCount >= 0 ? `Offline update scheduled — ${root.offlineCount} package${root.offlineCount === 1 ? "" : "s"} to install on the next reboot` : "Offline update scheduled — will install on the next reboot") : root.stale ? "Includes cached results · right-click to refresh" : root.hasError ? "Some update sources could not be checked" : "Left-click to run Topgrade · right-click to refresh"
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -223,10 +251,12 @@ ClippingRectangle {
                         text: root.errorText
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
+                        maximumLineCount: 6
+                        elide: Text.ElideRight
                     }
 
-                    Row {
-                        visible: root.items.length > 0
+                    Flow {
+                        visible: root.hasUpdates
                         width: parent.width
                         spacing: 10
 
@@ -236,7 +266,7 @@ ClippingRectangle {
                             SourceChip {
                                 required property string modelData
 
-                                label: modelData
+                                label: root.sourceLabel(modelData)
                                 count: root.sourceCount(modelData)
                                 accent: root.sourceColor(modelData)
                             }
@@ -244,51 +274,51 @@ ClippingRectangle {
                     }
 
                     Rectangle {
-                        visible: root.items.length > 0
+                        visible: root.hasUpdates
                         width: parent.width
                         height: 1
                         color: theme.alpha(theme.text, 0.1)
                     }
                 }
 
-                Flickable {
-                    id: listFlickable
+                Loader {
+                    id: listLoader
 
-                    visible: root.items.length > 0
+                    active: tooltipWindow.visible && height > 0
                     width: parent.width
-                    height: Math.max(0, Math.min(listColumn.implicitHeight, tooltipWindow.maxTooltipHeight - headerColumn.implicitHeight - 38))
-                    contentWidth: width
-                    contentHeight: listColumn.implicitHeight
-                    clip: true
+                    height: {
+                        const rows = root.items.length * (root.updateRowHeight + 1);
+                        const footer = root.truncated > 0 ? root.updateRowHeight : 0;
+                        return Math.max(0, Math.min(rows + footer, tooltipWindow.maxTooltipHeight - headerColumn.implicitHeight - 38));
+                    }
 
-                    Column {
-                        id: listColumn
+                    sourceComponent: ListView {
+                        id: updateList
 
-                        width: parent.width
+                        clip: true
+                        model: root.items
                         spacing: 1
+                        reuseItems: true
+                        boundsBehavior: Flickable.StopAtBounds
 
-                        Repeater {
-                            model: root.items
+                        delegate: UpdateRow {
+                            required property var modelData
 
-                            UpdateRow {
-                                required property var modelData
-
-                                width: detailsColumn.width
-                                source: String(modelData.source || "repo")
-                                packageName: String(modelData.name || "")
-                                oldVersion: String(modelData.old || "")
-                                newVersion: String(modelData.new || "")
-                                scheduled: root.offlineQueued && root.offlinePackages[packageName] === newVersion
-                            }
+                            width: updateList.width
+                            source: String(modelData.source || "repo")
+                            packageName: String(modelData.name || "")
+                            versionText: modelData.scope ? `${modelData.scope} · ${modelData.branch}/${modelData.arch} · ${modelData.new}` : `${modelData.old || ""} → ${modelData.new || ""}`
+                            scheduled: root.offlineQueued && !modelData.scope && root.offlinePackages[packageName] === modelData.new
                         }
 
-                        Text {
+                        footer: Text {
                             visible: root.truncated > 0
-                            width: parent.width
+                            height: visible ? root.updateRowHeight : 0
+                            width: updateList.width
                             color: theme.subtext0
                             font.family: theme.fontFamily
                             font.pixelSize: theme.tooltipFontPixelSize
-                            text: `... and ${root.truncated} more`
+                            text: `… and ${root.truncated} more`
                         }
                     }
                 }
@@ -326,11 +356,10 @@ ClippingRectangle {
 
         required property string source
         required property string packageName
-        required property string oldVersion
-        required property string newVersion
+        required property string versionText
         required property bool scheduled
 
-        height: 16
+        height: root.updateRowHeight
 
         Text {
             id: sourceLabel
@@ -341,7 +370,7 @@ ClippingRectangle {
             color: root.sourceColor(rowRoot.source)
             font.family: theme.fontFamily
             font.pixelSize: 11
-            text: rowRoot.source
+            text: root.sourceLabel(rowRoot.source)
             textFormat: Text.PlainText
         }
 
@@ -373,7 +402,7 @@ ClippingRectangle {
             font.family: theme.fontFamily
             font.pixelSize: 11
             horizontalAlignment: Text.AlignRight
-            text: `${rowRoot.oldVersion} -> ${rowRoot.newVersion}`
+            text: rowRoot.versionText
             textFormat: Text.PlainText
         }
 
@@ -404,11 +433,7 @@ ClippingRectangle {
             if (event.button === Qt.LeftButton)
                 root.runUpdate();
             else if (event.button === Qt.RightButton)
-                root.refresh();
-        }
-        onContainsMouseChanged: {
-            if (containsMouse)
-                root.refresh();
+                root.refresh(true);
         }
         onWheel: wheel => {
             root.scrollList(wheel.angleDelta.y);
@@ -420,38 +445,41 @@ ClippingRectangle {
         interval: root.interval
         running: root.moduleVisible && root.interval > 0
         repeat: true
-        onTriggered: root.refresh()
+        onTriggered: root.refresh(false)
     }
 
     HelperProcess {
         id: refreshRunner
         helper: "updates"
-        onOutput: text => root.applyOutput(text)
+        onOutput: text => {
+            if (root.moduleVisible)
+                root.applyOutput(text);
+        }
+        onExited: code => {
+            if (root.readingCache) {
+                root.readingCache = false;
+                const force = root.forceAfterCache;
+                root.forceAfterCache = false;
+                Qt.callLater(() => root.refresh(force));
+            } else if (code !== 0 && root.moduleVisible && refreshRunner.outputText.trim().length === 0) {
+                root.stale = root.hasUpdates;
+                root.errorText = refreshRunner.errorText.trim() || `Update helper failed (exit ${code})`;
+            }
+        }
     }
 
     Connections {
         function onRefreshRequested(name) {
             if (name === root.moduleName || name === "all")
-                root.refresh();
+                root.refresh(true);
         }
 
         target: root.ipc
     }
 
-    Component.onCompleted: refresh()
+    Component.onCompleted: loadUpdates()
     onModuleVisibleChanged: {
         if (moduleVisible)
-            refresh();
-        else {
-            count = 0;
-            offlineQueued = false;
-            offlineCount = -1;
-            offlinePackages = ({});
-            items = [];
-            counts = ({});
-            stale = false;
-            status = "ok";
-            errorText = "";
-        }
+            loadUpdates();
     }
 }
