@@ -839,7 +839,7 @@ Rectangle {
             readonly property bool touchesScreen: root.floating && clipWidth > 0 && clipHeight > 0
 
             screen: modelData
-            visible: touchesScreen
+            visible: root.floating
             color: "transparent"
             anchors {
                 top: true
@@ -863,7 +863,7 @@ Rectangle {
 
         ClippingRectangle {
             id: floatingFrame
-            visible: touchesScreen
+            visible: root.floating
             x: localX
             y: localY
             width: root.floatWidth
@@ -887,7 +887,7 @@ Rectangle {
                     id: floatingCameraLoader
                     property bool cameraReady: active && !!item && item.ready
                     anchors.fill: parent
-                    active: touchesScreen && !root.floatingVideo && root.status.camera === true
+                    active: root.floating && !root.floatingVideo && root.status.camera === true && (touchesScreen || root.interacting)
                     visible: touchesScreen && cameraReady
                     sourceComponent: ObsCamera {
                         crop: true
@@ -900,11 +900,12 @@ Rectangle {
                 ScreencopyView {
                     id: floatStream
                     property bool failed: false
-                    property bool streamReady: touchesScreen && root.floating && !!root.projector && hasContent && !failed
+                    readonly property bool streamActive: root.floating && !!root.projector && (touchesScreen || root.interacting)
+                    property bool streamReady: streamActive && hasContent && !failed
                     anchors.centerIn: parent
                     constraintSize: Qt.size(parent.width, parent.height)
-                    captureSource: touchesScreen && root.floating ? root.projector : null
-                    live: touchesScreen && root.floating && !!root.projector
+                    captureSource: streamActive ? root.projector : null
+                    live: streamActive
                     onCaptureSourceChanged: failed = false
                     onStopped: failed = true
                     onStreamReadyChanged: root.setFloatingVideo(modelData.name, streamReady)
