@@ -640,7 +640,10 @@ Rectangle {
                     height: root.connected || root.video ? root.hoverPreviewHeight(width) : 66
                     radius: 8
                     color: theme.alpha(theme.crust, 0.3)
-                    border.color: theme.alpha(theme.text, 0.1)
+                    border.color: root.activeOutputs.length ? theme.alpha(root.accent, 0.9) : theme.alpha(theme.text, 0.1)
+                    Behavior on border.color {
+                        ColorAnimation { duration: 120 }
+                    }
                     Text {
                         anchors.centerIn: parent
                         visible: !root.frame && !root.video && !root.cameraReady
