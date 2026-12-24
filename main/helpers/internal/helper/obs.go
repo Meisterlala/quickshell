@@ -130,6 +130,21 @@ func obsControl(command string) string {
 	return ""
 }
 
+// OBS uses inconsistent casing between request and event names
+// (GetVirtualCamStatus vs VirtualcamStateChanged), so match case-insensitively.
+func obsEventOutput(event string) string {
+	prefix, ok := strings.CutSuffix(event, "StateChanged")
+	if !ok {
+		return ""
+	}
+	for output := range obsOutputs {
+		if strings.EqualFold(prefix, output) {
+			return output
+		}
+	}
+	return ""
+}
+
 func obsRequestID(name string, sequence int) string {
 	return name + ":" + strconv.Itoa(sequence)
 }
@@ -159,14 +174,18 @@ func obs() int {
 		}
 	}()
 	view := newOBSView()
+	delay := 500 * time.Millisecond
 	for {
 		if ws, err := connectOBS(); err == nil {
+			delay = 500 * time.Millisecond
 			quit := watchOBS(ws, commands, &view)
 			ws.Close()
 			if quit {
 				return 0
 			}
 		}
+		// Report the disconnect promptly, then retry quickly at first so an OBS
+		// restart does not leave the module disconnected for up to 10 seconds.
 		emit(obj{"status": obj{}})
 		select {
 		case command, ok := <-commands:
@@ -174,8 +193,11 @@ func obs() int {
 				return 0
 			}
 			view.apply(command)
-		case <-time.After(10 * time.Second):
+			delay = 500 * time.Millisecond
+			continue
+		case <-time.After(delay):
 		}
+		delay = min(delay*2, 5*time.Second)
 	}
 }
 
@@ -282,7 +304,7 @@ func watchOBS(ws *websocket.Conn, commands <-chan string, view *obsView) bool {
 				case "CurrentProgramSceneChanged", "SceneNameChanged", "SceneListChanged":
 					request("GetCurrentProgramScene", nil)
 				default:
-					if output, ok := strings.CutSuffix(event, "StateChanged"); ok && obsOutputs[output] != "" {
+					if output := obsEventOutput(event); output != "" {
 						request("Get"+output+"Status", nil)
 					}
 				}

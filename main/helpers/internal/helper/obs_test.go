@@ -25,6 +25,23 @@ func TestOBSViewCommands(t *testing.T) {
 	}
 }
 
+func TestOBSEventOutput(t *testing.T) {
+	for _, tc := range []struct{ event, want string }{
+		{"RecordStateChanged", "Record"},
+		{"StreamStateChanged", "Stream"},
+		{"VirtualcamStateChanged", "VirtualCam"},
+		{"VirtualCamStateChanged", "VirtualCam"},
+		{"CurrentProgramSceneChanged", ""},
+		{"SceneListChanged", ""},
+		{"RecordFileChanged", ""},
+		{"", ""},
+	} {
+		if got := obsEventOutput(tc.event); got != tc.want {
+			t.Errorf("obsEventOutput(%q) = %q, want %q", tc.event, got, tc.want)
+		}
+	}
+}
+
 func TestOBSCameraDimensions(t *testing.T) {
 	width, height := obsCameraDimensions([]string{"682", "383"})
 	if width != 682 || height != 382 {
