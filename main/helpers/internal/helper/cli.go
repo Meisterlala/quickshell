@@ -1,4 +1,4 @@
-// Package helper implements the stateless JSON adapters used by the QML UI.
+// Package helper implements the JSON adapters used by the QML UI.
 package helper
 
 import (
@@ -13,7 +13,7 @@ import (
 // Run loads shared configuration and dispatches one helper command.
 func Run(args []string, configDir string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: qs-helper <astronomy|updates|codex-usage|fritz-traffic|habits|k8s-alerts|llama-models|notification-controls|hyprsunset|systemd-failed-units|calendar|idle-inhibitors|steam-controller> [args]")
+		fmt.Fprintln(os.Stderr, "Usage: qs-helper <astronomy|updates|codex-usage|fritz-traffic|habits|k8s-alerts|llama-models|notification-controls|hyprsunset|systemd-failed-units|calendar|idle-inhibitors|steam-controller|obs> [args]")
 		return 2
 	}
 	// Exported environment variables take precedence over the shared dotenv file.
@@ -52,6 +52,19 @@ func Run(args []string, configDir string) int {
 		payload = calendar(args[1:])
 	case "idle-inhibitors":
 		payload = idleInhibitors()
+	case "obs":
+		if len(args) >= 2 && args[1] == "camera" {
+			return obsCamera(args[2:])
+		}
+		if len(args) == 2 && args[1] == "settings" {
+			emit(obsSettings())
+			return 0
+		}
+		if len(args) == 3 && args[1] == "flip" && (args[2] == "true" || args[2] == "false") {
+			emit(setOBSFlip(args[2] == "true"))
+			return 0
+		}
+		return obs()
 	case "steam-controller":
 		power := steamControllerBattery()
 		payload = obj{"percentage": power.percentage, "charging": power.charging}

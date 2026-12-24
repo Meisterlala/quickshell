@@ -184,6 +184,11 @@ Scope {
                     moduleVisible: root.isSecondary(bar.screen)
                 }
 
+                Obs {
+                    barWindow: bar
+                    moduleVisible: root.isSecondary(bar.screen)
+                }
+
                 LlamaModels {
                     ipc: root.ipc
                     barWindow: bar

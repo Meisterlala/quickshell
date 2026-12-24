@@ -4,6 +4,7 @@ go 1.23.0
 
 require (
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510
+	github.com/gorilla/websocket v1.5.3
 	github.com/joho/godotenv v1.5.1
 	github.com/teambition/rrule-go v1.8.2
 	golang.org/x/sys v0.22.0
