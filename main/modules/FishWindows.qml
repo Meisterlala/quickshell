@@ -149,12 +149,14 @@ ModulePill {
         const now = Date.now();
         const upcoming = [];
         for (const fish of data.items) {
-            const window = fish.condition_windows?.[0];
-            if (!fish.is_fish || !fish.name || !window || window.end_unix_ms <= now
-                || (window.start_truncated && window.end_truncated))
+            if (!fish.is_fish || !fish.name)
                 continue;
+            for (const window of fish.condition_windows ?? []) {
+                if (window.end_unix_ms <= now || (window.start_truncated && window.end_truncated))
+                    continue;
 
-            upcoming.push({ name: fish.name, start: window.start_unix_ms, end: window.end_unix_ms });
+                upcoming.push({ name: fish.name, start: window.start_unix_ms, end: window.end_unix_ms });
+            }
         }
         upcoming.sort((a, b) => a.start - b.start);
         windows = upcoming;
@@ -187,7 +189,7 @@ ModulePill {
         id: report
         // The shell returns an exit status even if it can't launch the binary.
         command: ["/bin/sh", "-c", 'exec "$@"', "gatherbuddy", "external-gatherbuddy",
-            "report", "--active-only", "--needed-only", "--windows", "1"]
+            "report", "--active-only", "--needed-only", "--windows", "2"]
         stdout: StdioCollector { id: output }
         stderr: StdioCollector { id: errors }
         onExited: code => {
