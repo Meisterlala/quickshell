@@ -30,6 +30,10 @@ ClippingRectangle {
             "resetIn": "",
             "resetAt": ""
         })
+    property var bankedResets: []
+    property int bankedResetCount: 0
+    property double lastFetch: 0
+    readonly property bool hasBankedResets: bankedResets.length > 0 || bankedResetCount > 0
     property var credits: ({
             "hasCredits": false,
             "unlimited": false,
@@ -57,11 +61,42 @@ ClippingRectangle {
         return `resets in ${windowData.resetIn || "?"} at ${windowData.resetAt || "?"}`;
     }
 
+    function bankedLabel(credit) {
+        const title = String(credit.title || "").trim();
+        if (title.length > 0)
+            return title;
+
+        const type = String(credit.resetType || "");
+        if (type === "codexRateLimits")
+            return "Codex rate limits";
+        if (type.length > 0 && type !== "unknown")
+            return type;
+        return "Rate limit reset";
+    }
+
+    function resetColor(seconds) {
+        const remaining = Number(seconds);
+        if (!Number.isFinite(remaining) || remaining < 0)
+            return theme.overlay1;
+        if (remaining <= 15 * 60)
+            return theme.red;
+        if (remaining <= 60 * 60)
+            return theme.yellow;
+        if (remaining <= 24 * 3600)
+            return theme.green;
+        return theme.sky;
+    }
+
     function refresh() {
         if (!moduleVisible || refreshRunner.running)
             return;
 
         refreshRunner.run();
+    }
+
+    function refreshIfStale() {
+        if (Date.now() - lastFetch > 30000)
+            refresh();
     }
 
     function applyOutput(output) {
@@ -80,9 +115,22 @@ ClippingRectangle {
 
             primary = parsed.primary || primary;
             secondary = parsed.secondary || secondary;
+            bankedResets = (Array.isArray(parsed.bankedResets) ? parsed.bankedResets : []).slice().sort((a, b) => {
+                const ea = Number(a.expiresAt);
+                const eb = Number(b.expiresAt);
+                if (ea < 0 && eb < 0)
+                    return 0;
+                if (ea < 0)
+                    return 1;
+                if (eb < 0)
+                    return -1;
+                return ea - eb;
+            });
+            bankedResetCount = Number(parsed.bankedResetCount ?? bankedResets.length);
             credits = parsed.credits || credits;
             moduleState = String(parsed.state || "normal");
             errorText = "";
+            lastFetch = Date.now();
         } catch (error) {
             errorText = plainTooltip(trimmed);
         }
@@ -161,6 +209,7 @@ ClippingRectangle {
 
         PopupSurface {
             anchors.fill: parent
+            color: theme.alpha(theme.surface1, 0.97)
 
             Text {
                 id: errorPopupLabel
@@ -219,6 +268,113 @@ ClippingRectangle {
                     percent: root.secondaryPercent
                     accent: root.accent
                     fillColor: root.accentSoft
+                }
+
+                Rectangle {
+                    visible: root.hasBankedResets
+                    width: parent.width
+                    height: 1
+                    color: theme.alpha(theme.text, 0.1)
+                }
+
+                Column {
+                    id: resetsColumn
+
+                    visible: root.hasBankedResets
+                    width: parent.width
+                    spacing: 5
+
+                    Text {
+                        width: parent.width
+                        color: theme.overlay1
+                        font.family: theme.fontFamily
+                        font.pixelSize: theme.tooltipFontPixelSize - 1
+                        text: root.bankedResetCount > 0 ? `Banked resets · ${root.bankedResetCount}` : "Banked resets"
+                    }
+
+                    Text {
+                        visible: root.bankedResets.length === 0
+                        width: parent.width
+                        color: theme.subtext0
+                        font.family: theme.fontFamily
+                        font.pixelSize: theme.tooltipFontPixelSize
+                        text: `${root.bankedResetCount} available (details unavailable)`
+                    }
+
+                    Repeater {
+                        model: root.bankedResets
+
+                        delegate: Rectangle {
+                            id: resetRow
+
+                            required property var modelData
+                            readonly property string urgencyColor: root.resetColor(modelData.remainingSeconds)
+                            readonly property string label: root.bankedLabel(modelData)
+                            readonly property string description: String(modelData.description || "").trim()
+                            width: resetsColumn.width
+                            height: description.length > 0 ? 46 : 34
+                            radius: 8
+                            color: theme.alpha(urgencyColor, 0.16)
+                            border.color: theme.alpha(urgencyColor, 0.45)
+                            border.width: 1
+
+                            Column {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 9
+                                anchors.right: resetInText.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 1
+
+                                Text {
+                                    width: parent.width
+                                    color: resetRow.urgencyColor
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: theme.tooltipFontPixelSize
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    text: resetRow.label
+                                }
+
+                                Text {
+                                    visible: resetRow.description.length > 0
+                                    width: parent.width
+                                    color: theme.subtext0
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: theme.tooltipFontPixelSize - 1
+                                    elide: Text.ElideRight
+                                    text: resetRow.description
+                                }
+                            }
+
+                            Column {
+                                id: resetInText
+
+                                anchors.right: parent.right
+                                anchors.rightMargin: 9
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 1
+
+                                Text {
+                                    anchors.right: parent.right
+                                    color: resetRow.urgencyColor
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: theme.tooltipFontPixelSize
+                                    font.bold: true
+                                    text: resetRow.modelData.resetInShort || "no expiry"
+                                }
+
+                                Text {
+                                    anchors.right: parent.right
+                                    visible: Boolean(resetRow.modelData.resetAt)
+                                    color: theme.subtext0
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: theme.tooltipFontPixelSize - 2
+                                    text: `at ${resetRow.modelData.resetAt}`
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -334,6 +490,7 @@ ClippingRectangle {
         hoverEnabled: true
         z: 10
         onClicked: root.refresh()
+        onEntered: root.refreshIfStale()
     }
 
     Timer {
@@ -358,6 +515,10 @@ ClippingRectangle {
     }
 
     Component.onCompleted: refresh()
+    onTooltipVisibleChanged: {
+        if (tooltipVisible)
+            refreshIfStale();
+    }
     onModuleVisibleChanged: {
         if (moduleVisible)
             refresh();

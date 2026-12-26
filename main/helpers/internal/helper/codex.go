@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -75,7 +76,7 @@ func callRateLimits() (obj, error) {
 				return nil, e
 			}
 		} else if id == "2" {
-			return dict(dict(m["result"])["rateLimits"]), nil
+			return dict(m["result"]), nil
 		}
 	}
 	return nil, fmt.Errorf("No account/rateLimits/read response from codex app-server")
@@ -86,18 +87,40 @@ func floatValue(v any) (float64, error) {
 	}
 	return strconv.ParseFloat(str(v), 64)
 }
+func shortReset(secs int) string {
+	if secs <= 0 {
+		return "now"
+	}
+	if secs < 3600 {
+		mins := secs / 60
+		if mins < 1 {
+			return "<1min"
+		}
+		return fmt.Sprintf("%dmin", mins)
+	}
+	if secs < 86400 {
+		return fmt.Sprintf("%dh", secs/3600)
+	}
+	return fmt.Sprintf("%dd", secs/86400)
+}
 func usageWindow(label string, window obj, now time.Time) obj {
 	used, _ := floatValue(get(window, "usedPercent", 0))
 	if math.IsNaN(used) || math.IsInf(used, 0) {
 		used = 0
 	}
 	used = math.Max(0, math.Min(100, math.RoundToEven(used)))
-	resetIn, resetAt := "", ""
+	resetIn, resetAt, resetInShort := "", "", ""
+	remainingSeconds, expiresAt := -1, int64(-1)
 	if v := window["resetsAt"]; v != nil {
 		n, e := floatValue(v)
 		if e == nil && !math.IsInf(n, 0) && !math.IsNaN(n) && n >= -62135596800 && n <= 253402300799 {
 			reset := time.Unix(int64(n), 0)
 			secs := int(reset.Sub(now).Seconds())
+			if secs < 0 {
+				secs = 0
+			}
+			remainingSeconds, expiresAt = secs, int64(n)
+			resetInShort = shortReset(secs)
 			if secs <= 0 {
 				resetIn = "now"
 			} else {
@@ -119,9 +142,71 @@ func usageWindow(label string, window obj, now time.Time) obj {
 			resetAt = reset.In(time.Local).Format(format)
 		}
 	}
-	return obj{"label": label, "available": len(window) > 0, "usedPercent": used, "resetIn": resetIn, "resetAt": resetAt}
+	return obj{"label": label, "available": len(window) > 0, "usedPercent": used, "resetIn": resetIn, "resetAt": resetAt, "resetInShort": resetInShort, "remainingSeconds": remainingSeconds, "expiresAt": expiresAt}
 }
-func codexPayload(limits obj, now time.Time) obj {
+func optionalText(object obj, key string) string {
+	value := object[key]
+	if value == nil {
+		return ""
+	}
+	return str(value)
+}
+func bankedReset(credit obj, now time.Time) obj {
+	remainingSeconds, expiresAt := -1, int64(-1)
+	resetInShort, resetAt := "", ""
+	if value := credit["expiresAt"]; value != nil {
+		if n, e := floatValue(value); e == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= -62135596800 && n <= 253402300799 {
+			expires := time.Unix(int64(n), 0)
+			secs := int(expires.Sub(now).Seconds())
+			if secs < 0 {
+				secs = 0
+			}
+			remainingSeconds, expiresAt = secs, int64(n)
+			resetInShort = shortReset(secs)
+			format := "15:04"
+			if secs >= 24*3600 {
+				format = "02.01"
+			}
+			resetAt = expires.In(time.Local).Format(format)
+		}
+	}
+	return obj{
+		"id":               optionalText(credit, "id"),
+		"title":            optionalText(credit, "title"),
+		"description":      optionalText(credit, "description"),
+		"resetType":        optionalText(credit, "resetType"),
+		"status":           optionalText(credit, "status"),
+		"grantedAt":        int64(num(credit["grantedAt"])),
+		"expiresAt":        expiresAt,
+		"remainingSeconds": remainingSeconds,
+		"resetInShort":     resetInShort,
+		"resetAt":          resetAt,
+	}
+}
+func bankedResets(summary obj, now time.Time) ([]obj, int) {
+	count := int(num(summary["availableCount"]))
+	resets := []obj{}
+	for _, item := range list(summary["credits"]) {
+		credit := dict(item)
+		if optionalText(credit, "status") == "redeemed" {
+			continue
+		}
+		resets = append(resets, bankedReset(credit, now))
+	}
+	sort.Slice(resets, func(i, j int) bool {
+		ei, ej := int64(num(resets[i]["expiresAt"])), int64(num(resets[j]["expiresAt"]))
+		if ei < 0 {
+			ei = math.MaxInt64
+		}
+		if ej < 0 {
+			ej = math.MaxInt64
+		}
+		return ei < ej
+	})
+	return resets, count
+}
+func codexPayload(result obj, now time.Time) obj {
+	limits := dict(result["rateLimits"])
 	primary, secondary := usageWindow("5h", obj{}, now), usageWindow("7d", obj{}, now)
 	for _, key := range []string{"primary", "secondary"} {
 		w := dict(limits[key])
@@ -142,16 +227,21 @@ func codexPayload(limits obj, now time.Time) obj {
 	} else if pct >= 66 {
 		state = "warning"
 	}
+	resetCredits := dict(result["rateLimitResetCredits"])
+	if len(resetCredits) == 0 {
+		resetCredits = dict(limits["rateLimitResetCredits"])
+	}
+	resets, resetCount := bankedResets(resetCredits, now)
 	credits := dict(limits["credits"])
-	return obj{"state": state, "primary": primary, "secondary": secondary, "credits": obj{"hasCredits": truth(credits["hasCredits"]), "unlimited": truth(credits["unlimited"]), "balance": credits["balance"]}}
+	return obj{"state": state, "primary": primary, "secondary": secondary, "bankedResets": resets, "bankedResetCount": resetCount, "credits": obj{"hasCredits": truth(credits["hasCredits"]), "unlimited": truth(credits["unlimited"]), "balance": credits["balance"]}}
 }
 func codexUsage() obj {
-	limits, e := callRateLimits()
+	result, e := callRateLimits()
 	if e != nil {
 		return obj{"error": e.Error()}
 	}
-	if len(limits) == 0 {
+	if len(dict(result["rateLimits"])) == 0 {
 		return obj{"error": "No usage data (run `codex login`)"}
 	}
-	return codexPayload(limits, time.Now())
+	return codexPayload(result, time.Now())
 }
